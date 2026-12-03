@@ -1273,11 +1273,12 @@ function renderPedido(){
   h+='<div class="card"><div class="sec">Registro do atendimento</div>'
     +aparelhosHtml(r,bloq)
     +pagHtml(r.pagamento||{},bloq)
-    +'<div class="field"><label>Observações do técnico <span class="req">*</span></label><textarea id="obs" rows="4" placeholder="O que foi feito, peças trocadas, pendências…"'+trava+' onchange="salvarCampos()">'+esc(r.obs||'')+'</textarea></div>'
+    +'<div class="field"><label>Observações do técnico <span class="req">*</span> <span class="badge b-amber">interno · não vai para o cliente</span></label><textarea id="obs" rows="4" placeholder="O que foi feito, peças trocadas, pendências… (só o comercial lê)"'+trava+' onchange="salvarCampos()">'+esc(r.obs||'')+'</textarea></div>'
     +'<div class="field"><label>Quem recebeu / assinou <span class="req">*</span></label><input id="rec-nome" value="'+esc(r.recebedor?r.recebedor.nome:(c.nome||''))+'"'+trava+' onchange="salvarCampos()"/></div>'
     +'</div>';
 
   h+=vendasHtml(r);
+  if(!ehTec())h+=obsClienteHtml(r);
 
   /* Assinatura. O técnico só salva o relatório; o comercial confere e, se
      quiser, envia ao cliente pelo WhatsApp Web. */
@@ -1314,6 +1315,22 @@ function renderPedido(){
   }
   h+='</div>';
   $('app').innerHTML=h;
+}
+/* ═══ Observação para o cliente ═════════════════════════════════════════
+   O que o técnico escreve é interno. Só o comercial escreve o que sai no
+   relatório: lê o técnico e decide o que passar ao cliente. */
+function obsClienteHtml(r){
+  var q=r.obsClienteEm?'<div class="sub" style="margin-top:4px;">Escrita por '+esc(r.obsClientePor||'-')+' em '+fmtDH(r.obsClienteEm)+'</div>':'';
+  return'<div class="card"><div class="sec">📝 Observação para o cliente</div>'
+    +'<div class="sub" style="margin-bottom:8px;">Só esta observação sai no relatório (PDF). As observações do técnico e as do pedido no Bling ficam internas. Deixe em branco se não houver nada para o cliente.</div>'
+    +'<textarea id="obs-cli" rows="4" placeholder="Ex.: recomendamos trocar as mangueiras na próxima visita." onchange="gravarObsCliente()">'+esc(r.obsCliente||'')+'</textarea>'+q+'</div>';
+}
+function gravarObsCliente(){
+  var o=S.ped,id=String(o.id),t=val('obs-cli');
+  var d={obsCliente:t,obsClientePor:S.tecnico,obsClienteEm:Date.now(),atualizadoEm:Date.now(),blingId:o.id,numero:o.numero||'',cliente:(o.cliente&&o.cliente.nome)||'',total:o.total||0};
+  if(!(S.reg[id]&&S.reg[id].pedido))d.pedido=o;
+  S.reg[id]=Object.assign({},S.reg[id]||{},d);
+  db.collection(C_REG).doc(id).set(d,{merge:true}).then(function(){toast('Observação para o cliente salva ✔');}).catch(function(e){toast('Não salvou: '+e.message);});
 }
 /* ═══ Venda no local ════════════════════════════════════════════════════
    O técnico registra o serviço, peça ou produto que vendeu no atendimento;
@@ -1546,7 +1563,7 @@ function checkHtml(ck,trava,tipos,s,semValor){
       +'<div style="display:flex;align-items:center;gap:8px;"><input id="'+id+'-v" type="text" inputmode="decimal" placeholder="Ex.: 3,5" style="max-width:140px;" value="'+esc(String(a.r||'').replace(' '+q.valor,''))+'"'+(trava?' disabled':'')+' onchange="salvarCampos()"/><span class="sub">'+esc(q.valor)+'</span></div></div>';
     return'<div class="field" id="'+id+'"><label>'+(i+1)+'. '+esc(q.p)+' <span class="req">*</span></label><div class="opts">'
       +q.o.map(function(op){return'<button type="button" class="chip'+(a.r===op?' on':'')+'"'+(trava?' disabled':'')+' data-v="'+esc(op)+'" onclick="ckSel(\''+q.k+'\',this)">'+esc(op)+'</button>';}).join('')
-      +'</div><input id="'+id+'-obs" placeholder="'+esc(q.obs)+'" style="margin-top:6px;font-size:14px;" value="'+esc(a.obs||'')+'"'+(trava?' disabled':'')+' onchange="salvarCampos()"/></div>';
+      +'</div><input id="'+id+'-obs" placeholder="'+esc(q.obs)+' · interno, não vai para o cliente" style="margin-top:6px;font-size:14px;" value="'+esc(a.obs||'')+'"'+(trava?' disabled':'')+' onchange="salvarCampos()"/></div>';
   }).join('');
 }
 function pagHtml(pg,trava){
@@ -2021,7 +2038,6 @@ async function montarPdf(){
     tot.forEach(function(t){chk(5);y+=1;doc.text(t,MR-2,y,{align:'right'});y+=3.5;});
     if(o.total){chk(8);y+=2;doc.setFont('helvetica','bold');doc.text('Total: '+money(o.total),MR-2,y,{align:'right'});y+=6;}
   }
-  if(o.observacoes){section('Observações do pedido');texto(o.observacoes);}
   /* Um aparelho: como sempre. Mais de um: serviço, verificações e fotos de
      cada aparelho em sequência, com o nome dele no título. */
   var aps=aparelhosDe(r),varios=aps.length>1;
@@ -2050,7 +2066,7 @@ async function montarPdf(){
       section(tit+'Verificações do técnico');
       ativas.forEach(function(q,i){
         var a=ck[q.k];if(!a||!a.r)return;
-        var lq=doc.splitTextToSize((i+1)+'. '+q.p,MR-ML-4),la=doc.splitTextToSize(a.r+(a.obs?' — '+a.obs:''),MR-ML-10);
+        var lq=doc.splitTextToSize((i+1)+'. '+q.p,MR-ML-4),la=doc.splitTextToSize(a.r,MR-ML-10);
         chk((lq.length+la.length)*4.5+2);
         doc.setFont('helvetica','bold');doc.text(lq,ML+2,y);y+=lq.length*4.5;
         doc.setFont('helvetica','normal');doc.text(la,ML+8,y);y+=la.length*4.5+1.5;
@@ -2064,7 +2080,7 @@ async function montarPdf(){
     line('Pago no local',pg.feito==='Sim'?'Sim — '+(pg.forma||'-')+(pg.forma==='Crédito'&&pg.parcelas?(pg.parcelas==='À vista'?' à vista':' em '+pg.parcelas):''):'Não');
     if(pg.feito==='Não')line('Combinado',pg.obs);
   }
-  if(r.obs){section('Observações do técnico');texto(r.obs);}
+  if(r.obsCliente&&r.obsCliente.trim()){section('Observações');texto(r.obsCliente.trim());}
   if(!varios)fotosPdf(aps[0],'');
   section('Declaração do cliente');
   texto(a.termo||TERMO);
