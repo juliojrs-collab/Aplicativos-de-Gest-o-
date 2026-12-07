@@ -324,8 +324,28 @@ function initFirebase(){
   }catch(e){FB_ERR='Falha ao iniciar o Firebase: '+e.message;return false;}
   return true;
 }
+/* Escutas do banco. No celular, com o app em segundo plano (ou o sinal
+   caindo), a conexão do Firestore pode ficar parada sem avisar, e uma escuta
+   que dá erro não volta sozinha. Por isso: refaz a escuta que der erro, e
+   refaz todas ao voltar para o app, ao voltar a internet e no "Atualizar". */
+var _escutas=[],_escErro={};
+function ouvir(nome,q,fn){
+  var u=q.onSnapshot(function(snap){S.sincEm=Date.now();delete _escErro[nome];fn(snap);},function(e){
+    console.error('[campo] escuta',nome,e&&e.message);_escErro[nome]=1;
+    setTimeout(function(){if(_escErro[nome])reconectar();},5000);
+  });
+  _escutas.push(u);
+}
+var _reconectando=false;
+function reconectar(){
+  if(!db||_reconectando)return;
+  _reconectando=true;
+  _escutas.forEach(function(u){try{u();}catch(e){}});_escutas=[];_escErro={};
+  db.disableNetwork().catch(function(){}).then(function(){return db.enableNetwork();}).catch(function(){})
+    .then(function(){_reconectando=false;listen();});
+}
 function listen(){
-  db.collection(C_TEC).onSnapshot(function(snap){
+  ouvir('tec',db.collection(C_TEC),function(snap){
     var docs=snap.docs.map(function(d){return d.data();}).filter(function(x){return x.nome;}),ordena=function(a,b){return a.localeCompare(b);};
     S.tecs=docs.map(function(x){return x.nome;}).sort(ordena);
     /* Técnicos de rua (rua: true no cadastro) são os que recebem entregas e
@@ -334,19 +354,19 @@ function listen(){
     S.tecsRua=rua.length?rua:S.tecs;
     if(S.tela==='quem')render();
     if(S.tela==='lista')desenharItens();
-  },function(){});
-  db.collection(C_ATR).orderBy('em','desc').limit(1000).onSnapshot(function(snap){
+  });
+  ouvir('atr',db.collection(C_ATR).orderBy('em','desc').limit(1000),function(snap){
     S.atr={};snap.docs.forEach(function(d){S.atr[d.id]=d.data();});
     if(S.tela==='lista')renderLista();
-  },function(){});
-  db.collection(C_ROTA).orderBy('em','desc').limit(200).onSnapshot(function(snap){
+  });
+  ouvir('rota',db.collection(C_ROTA).orderBy('em','desc').limit(200),function(snap){
     S.rotas={};snap.docs.forEach(function(d){S.rotas[d.id]=d.data();});
     if(S.tela==='lista')desenharItens();
-  },function(){});
-  db.collection(C_REG).orderBy('atualizadoEm','desc').limit(300).onSnapshot(function(snap){
+  });
+  ouvir('reg',db.collection(C_REG).orderBy('atualizadoEm','desc').limit(300),function(snap){
     S.reg={};snap.docs.forEach(function(d){S.reg[d.id]=d.data();});
     if(S.tela==='lista')renderLista();
-  },function(){});
+  });
 }
 
 /* ═══ Utilidades ═════════════════════════════════════════════════════════ */
@@ -454,6 +474,19 @@ function autoAtualizar(){
   if(Date.now()-(S.listaEm||0)>=LISTA_INTERVALO-5000)carregarLista(true);
 }
 setInterval(autoAtualizar,LISTA_INTERVALO);
+/* Ficou mais de 20 s fora do app (celular bloqueado, outro app): ao voltar,
+   reconecta o banco e busca a lista na hora. */
+var _escondidoEm=0;
+function aoVoltar(){
+  if(document.visibilityState!=='visible'){_escondidoEm=Date.now();return;}
+  if(!S.tecnico||!S.perfil)return;
+  if(_escondidoEm&&Date.now()-_escondidoEm>20000){reconectar();if(Date.now()-(S.listaEm||0)>20000)carregarLista(true);}
+  _escondidoEm=0;
+}
+document.addEventListener('visibilitychange',aoVoltar);
+window.addEventListener('pageshow',function(e){if(e.persisted){_escondidoEm=1;aoVoltar();}});
+window.addEventListener('online',function(){if(S.tecnico&&S.perfil){reconectar();carregarLista(true);}});
+function atualizarTudo(){reconectar();carregarLista();}
 var _arrastando=false;
 document.addEventListener('dragstart',function(){_arrastando=true;});
 document.addEventListener('dragend',function(){_arrastando=false;});
@@ -661,7 +694,7 @@ function renderLista(){
     +(ehTec()?'':'<button class="chip'+(S.filtro==='pend'?' on':'')+'" onclick="filtrar(\'pend\')">🟡 Pendentes ('+idsSituacao('pend').length+')</button>'
       +'<button class="chip'+(S.filtro==='ret'?' on':'')+'" onclick="filtrar(\'ret\')">🔴 Retornos ('+idsSituacao('ret').length+')</button>')
     +'<button class="chip'+(S.filtro==='feitas'?' on':'')+'" onclick="filtrar(\'feitas\')">✍️ Assinados ('+idsAssinados().length+')</button>'
-    +'<button class="chip" onclick="carregarLista()">'+(S.carregando?'<span class="spin"></span>':'↻')+' Atualizar</button>'
+    +'<button class="chip" onclick="atualizarTudo()">'+(S.carregando?'<span class="spin"></span>':'↻')+' Atualizar'+(S.listaEm&&!S.carregando?' <span class="sub">'+fmtDH(S.listaEm).slice(11)+'</span>':'')+'</button>'
     +(ehTec()?'':'<button class="chip" onclick="abrirRelatorio()">📊 Serviços e vendas por técnico</button>')
     +(ehTec()?'':'<a class="chip" style="text-decoration:none;" href="mapa/" target="_blank" rel="noopener">📍 Mapa dos técnicos</a>')+'</div>'
     +(ehTec()?'':'<div class="chips"><button class="chip'+(S.visao==='lista'?' on':'')+'" onclick="mudarVisao(\'lista\')">📋 Lista</button><button class="chip'+(S.visao==='quadro'?' on':'')+'" onclick="mudarVisao(\'quadro\')">🗂️ Quadro por técnico</button></div>');
