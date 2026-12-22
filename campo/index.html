@@ -352,12 +352,17 @@ function reconectar(){
 }
 function listen(){
   ouvir('tec',db.collection(C_TEC),function(snap){
-    var docs=snap.docs.map(function(d){return d.data();}).filter(function(x){return x.nome;}),ordena=function(a,b){return a.localeCompare(b);};
+    var todos=snap.docs.map(function(d){return d.data();}).filter(function(x){return x.nome;}),ordena=function(a,b){return a.localeCompare(b);};
+    /* Acesso retirado (bloqueado: true no cadastro): some das listas, e o
+       aparelho que estava com esse nome sai do app. */
+    S.bloqueados=todos.filter(function(x){return x.bloqueado;}).map(function(x){return semAcento(x.nome);});
+    var docs=todos.filter(function(x){return!x.bloqueado;});
     S.tecs=docs.map(function(x){return x.nome;}).sort(ordena);
     /* Técnicos de rua (rua: true no cadastro) são os que recebem entregas e
        têm aba e rota; sem nenhum marcado, vale a lista inteira. */
     var rua=docs.filter(function(x){return x.rua;}).map(function(x){return x.nome;}).sort(ordena);
     S.tecsRua=rua.length?rua:S.tecs;
+    if(S.tecnico&&S.bloqueados.indexOf(semAcento(S.tecnico))>=0){sairBloqueado();return;}
     if(S.tela==='quem')render();
     if(S.tela==='lista')desenharItens();
   });
@@ -433,8 +438,15 @@ function renderQuem(){
   if(qp)h+='<button class="btn btn-g btn-sm" style="margin-top:12px;" onclick="S._qp=\'\';render()">‹ Voltar</button>';
   $('app').innerHTML=h+'</div>';
 }
+function sairBloqueado(){
+  pararLocal();
+  lsSet('campo_perfil','');lsSet('campo_tecnico','');
+  S.perfil='';S.tecnico='';S._qp='';S.tela='quem';
+  render();toast('Acesso ao app desativado para este usuário');
+}
 function entrar(perfil,nome){
   nome=String(nome||'').trim();if(!nome){toast('Digite seu nome');return;}
+  if((S.bloqueados||[]).indexOf(semAcento(nome))>=0){toast('Acesso desativado. Fale com o comercial.');return;}
   S.perfil=perfil;S.tecnico=nome;S._qp='';S.aba='';
   lsSet('campo_perfil',perfil);lsSet('campo_tecnico',nome);
   if(perfil==='comercial'&&db&&S.tecs.map(semAcento).indexOf(semAcento(nome))<0)db.collection(C_TEC).add({nome:nome,criadoEm:Date.now()}).catch(function(){});
