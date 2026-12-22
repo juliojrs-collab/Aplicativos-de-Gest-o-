@@ -53,6 +53,12 @@ body.largo main{max-width:none;}
 .kb-c .its-l{font-size:12px;margin-top:2px;}
 .kb-c .x{font-size:11px;color:var(--text2);display:flex;justify-content:space-between;gap:6px;margin-top:4px;}
 .kb-c .x a{color:var(--blue);}
+.kb-c .x{align-items:center;}
+.kb-c .x .kb-bts{display:flex;gap:6px;flex-shrink:0;}
+.kb-c .x .kb-bt{display:inline-block;padding:6px 12px;font-size:13px;font-weight:600;border:1px solid var(--blue);border-radius:8px;background:#fff;color:var(--blue);text-decoration:none;line-height:1.2;}
+.kb-c .x .kb-bt:hover{background:var(--blue-light);}
+.kb-c .x .kb-bt.pri{background:var(--blue);color:#fff;}
+.kb-c .x .kb-bt.pri:hover{filter:brightness(1.1);}
 .kb-c.ins{box-shadow:0 -4px 0 var(--blue),var(--sh);}
 .kb-col.ins-fim .kb-b::after{content:'';display:block;height:4px;border-radius:2px;background:var(--blue);}
 .kb-c .mv{display:inline-flex;gap:2px;float:right;margin:-2px -4px 0 4px;}
@@ -1006,7 +1012,7 @@ function kbCard(o,i,n){
     +mv+'<div class="t">'+(o._rota?'<span class="ord" style="font-size:11px;">'+o._rota.n+'º '+esc(o._rota.h)+'</span> ':'')+esc(o.numero)+' · '+esc(o.cliente||'Cliente')+'</div>'
     +itensResumo(o)
     +tempoHtml(o)
-    +'<div class="x"><span>'+(o.vendedor?esc(o.vendedor):'')+(o.total?' · '+money(o.total):'')+'</span><span>'+(concluido(o.id)?'':'<a href="#" onclick="event.stopPropagation();event.preventDefault();adiarPedido('+o.id+')">adiar</a> · ')+'<a href="#" onclick="event.stopPropagation();event.preventDefault();abrirPedido('+o.id+')">abrir</a></span></div>'
+    +'<div class="x"><span>'+(o.vendedor?esc(o.vendedor):'')+(o.total?' · '+money(o.total):'')+'</span><span class="kb-bts">'+(concluido(o.id)?'':'<a href="#" class="kb-bt" onclick="event.stopPropagation();event.preventDefault();adiarPedido('+o.id+')">📅 Adiar</a>')+'<a href="#" class="kb-bt pri" onclick="event.stopPropagation();event.preventDefault();abrirPedido('+o.id+')">Abrir</a></span></div>'
     +'<div class="badges">'+statusReg(o.id)+'</div></div>';
 }
 function quadroHtml(dia,doDia){
