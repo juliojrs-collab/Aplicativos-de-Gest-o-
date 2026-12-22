@@ -458,6 +458,7 @@ async function carregarLista(silencioso){
       var pr=S.periodos[i];if(pr.de>=S.de&&pr.ate<=S.ate)continue;
       try{juntarPedidos((await api('/api/bling/campo/pedidos?de='+pr.de+'&ate='+pr.ate)).pedidos);}catch(e){}
     }
+    try{await buscarRemarcados();}catch(e){}
     lsSet('campo_lista',JSON.stringify({em:Date.now(),hoje:r.hoje,lista:S.lista}));
   }catch(e){if(!silencioso)S.listaErr=e.message;}
   S.carregando=false;
@@ -497,6 +498,14 @@ var _arrastando=false;
 document.addEventListener('dragstart',function(){_arrastando=true;});
 document.addEventListener('dragend',function(){_arrastando=false;});
 document.addEventListener('visibilitychange',autoAtualizar);
+/* Pedidos atendidos remarcados só no app para uma data do período, mas cuja
+   data no Bling ficou fora dele: busca um a um. */
+async function buscarRemarcados(){
+  var ids={};(S.lista||[]).forEach(function(o){ids[o.id]=1;});
+  var falta=Object.keys(S.atr||{}).filter(function(k){var a=S.atr[k];return a.dataAgenda&&a.dataAgenda>=S.de&&a.dataAgenda<=S.ate&&!ids[k];});
+  if(!falta.length)return;
+  juntarPedidos((await api('/api/bling/campo/pedidos?ids='+falta.slice(0,40).join(','))).pedidos||[]);
+}
 function juntarPedidos(novos){
   var ids={};(S.lista||[]).forEach(function(o){ids[o.id]=1;});
   S.lista=(S.lista||[]).concat(novos.filter(function(o){return!ids[o.id];}));
@@ -531,7 +540,15 @@ async function verPeriodo(de,ate){
 }
 function diaDe(ms){var d=new Date(ms);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());}
 function diaMais(n){var d=new Date((S.hoje||hojeISO())+'T12:00:00');d.setDate(d.getDate()+n);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());}
-function prev(o){return String(o.dataPrevista||'').slice(0,10);}
+/* Data da entrega na agenda. Pedido já atendido no Bling (venda fechada) é
+   remarcado só no app: vale a data da agenda enquanto a do Bling continuar a
+   mesma de quando foi remarcado. */
+function prev(o){
+  var d=String(o.dataPrevista||'').slice(0,10),a=S.atr&&S.atr[String(o.id)];
+  if(a&&a.dataAgenda&&String(a.dataAgendaDe||'')===d)return a.dataAgenda;
+  return d;
+}
+function pedidoAtendido(o){return/atendid/i.test(o&&o.situacao||'');}
 var DIAS_SEM=['dom','seg','ter','qua','qui','sex','sáb'];
 function rotuloDia(iso){
   if(iso===(S.hoje||hojeISO()))return'Hoje';
@@ -593,7 +610,7 @@ function atribuirNome(id,nome){
   /* merge: o tempo de serviço marcado no pedido fica, mesmo trocando o técnico. */
   var o=(S.lista||[]).filter(function(x){return String(x.id)===k;})[0]||{};
   /* Trocou de técnico: entra no fim da fila do novo (o quadro grava a posição onde foi solto). */
-  var d={tecnico:nome||'',por:S.tecnico,em:Date.now(),numero:o.numero||'',dataPrevista:o.dataPrevista||'',ordem:null};
+  var d={tecnico:nome||'',por:S.tecnico,em:Date.now(),numero:o.numero||'',dataPrevista:prev(o)||'',ordem:null};
   S.atr[k]=Object.assign({},S.atr[k]||{},d);
   db.collection(C_ATR).doc(k).set(d,{merge:true}).catch(function(e){toast('Erro: '+e.message);});
   desenharItens();
@@ -612,7 +629,7 @@ function definirTempo(ev,id,m){
   if(tempoDe(id)===m)m=0; /* segundo toque desmarca */
   var k=String(id),o=(S.lista||[]).filter(function(x){return String(x.id)===k;})[0]||{};
   S.atr[k]=Object.assign({},S.atr[k]||{},{tempo:m});
-  db.collection(C_ATR).doc(k).set({tempo:m,numero:o.numero||'',dataPrevista:o.dataPrevista||'',em:(S.atr[k].em||Date.now())},{merge:true}).catch(function(e){toast('Erro: '+e.message);});
+  db.collection(C_ATR).doc(k).set({tempo:m,numero:o.numero||'',dataPrevista:prev(o)||'',em:(S.atr[k].em||Date.now())},{merge:true}).catch(function(e){toast('Erro: '+e.message);});
   desenharItens();
 }
 function tempoHtml(o){
@@ -975,7 +992,7 @@ function adiarPedido(id){
   var ov=document.createElement('div');ov.className='mdl-ov';ov.id='adiar-ov';
   ov.onclick=function(e){if(e.target===ov)ov.remove();};
   ov.innerHTML='<div class="card"><h3>📅 Adiar entrega · pedido '+esc(o.numero||'')+'</h3>'
-    +'<div class="sub" style="margin-bottom:10px;">'+esc(o.cliente&&o.cliente.nome||o.cliente||'')+' · entrega prevista para <b>'+(atual?fmtData(atual):'sem data')+'</b>. A nova data também é gravada no Bling.</div>'
+    +'<div class="sub" style="margin-bottom:10px;">'+esc(o.cliente&&o.cliente.nome||o.cliente||'')+' · entrega prevista para <b>'+(atual?fmtData(atual):'sem data')+'</b>. '+(pedidoAtendido(o)?'Pedido já <b>atendido</b> no Bling: a nova data fica só na agenda do app (o Bling não muda).':'A nova data também é gravada no Bling.')+'</div>'
     +'<div class="chips" style="flex-wrap:wrap;">'+ops.map(function(x){return'<button class="chip" onclick="$(\'ad-data\').value=\''+x[0]+'\'">'+x[1]+' ('+fmtData(x[0]).slice(0,5)+')</button>';}).join('')+'</div>'
     +'<div class="field"><label>Nova data de entrega <span class="req">*</span></label><input type="date" id="ad-data" min="'+amanha+'" value="'+amanha+'"/></div>'
     +'<div class="field"><label>Motivo <span class="req">*</span></label><textarea id="ad-motivo" rows="2" placeholder="Ex.: cliente pediu para outro dia, não havia ninguém no local…"></textarea></div>'
@@ -987,18 +1004,25 @@ async function confirmarAdiar(id){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(data)){toast('Escolha a nova data');return;}
   if(data<=(S.hoje||hojeISO())){toast('Escolha uma data a partir de amanhã');return;}
   if(!motivo){toast('Escreva o motivo');$('ad-motivo').focus();return;}
-  var b=$('ad-ok');b.disabled=true;b.innerHTML='<span class="spin"></span> Gravando no Bling…';
+  var b=$('ad-ok');b.disabled=true;b.innerHTML='<span class="spin"></span> Gravando…';
+  var resp;
   try{
-    await api('/api/bling/campo/pedidos/'+id+'/data',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({data:data,motivo:motivo,por:S.tecnico})});
+    resp=await api('/api/bling/campo/pedidos/'+id+'/data',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({data:data,motivo:motivo,por:S.tecnico})});
   }catch(e){b.disabled=false;b.textContent='Adiar entrega';alert('Não foi possível adiar:\n\n'+e.message);return;}
+  var soApp=!!(resp&&resp.soApp),blingData=String(o.dataPrevista||'').slice(0,10);
   var k=String(id),reg={de:de,para:data,motivo:motivo,por:S.tecnico,em:Date.now()};
+  if(soApp)reg.soApp=true;
   S.atr[k]=Object.assign({},S.atr[k]||{});S.atr[k].adiamentos=(S.atr[k].adiamentos||[]).concat([reg]);S.atr[k].dataPrevista=data;
-  db.collection(C_ATR).doc(k).set({adiamentos:firebase.firestore.FieldValue.arrayUnion(reg),dataPrevista:data,numero:o.numero||'',em:Date.now()},{merge:true}).catch(function(){});
-  if(o)o.dataPrevista=data;
-  if(S.ped&&String(S.ped.id)===k)S.ped.dataPrevista=data;
+  var d={adiamentos:firebase.firestore.FieldValue.arrayUnion(reg),dataPrevista:data,numero:o.numero||'',em:Date.now()};
+  /* Atendido: a data nova vale só no app (dataAgenda), ligada à data que o
+     Bling tem agora. Senão o Bling já tem a data nova e a agenda própria sai. */
+  if(soApp){d.dataAgenda=data;d.dataAgendaDe=blingData;}else{d.dataAgenda=null;d.dataAgendaDe=null;}
+  S.atr[k].dataAgenda=d.dataAgenda;S.atr[k].dataAgendaDe=d.dataAgendaDe;
+  db.collection(C_ATR).doc(k).set(d,{merge:true}).catch(function(){});
+  if(!soApp){if(o)o.dataPrevista=data;if(S.ped&&String(S.ped.id)===k)S.ped.dataPrevista=data;}
   lsSet('campo_lista',JSON.stringify({em:Date.now(),hoje:S.hoje,lista:S.lista}));
   var ov=$('adiar-ov');if(ov)ov.remove();
-  toast('Entrega adiada para '+fmtData(data)+' ✔');
+  toast(soApp?'Agenda remarcada para '+fmtData(data)+' ✔ (pedido atendido: o Bling não muda)':'Entrega adiada para '+fmtData(data)+' ✔');
   if(S.tela==='ped')renderPedido();else if(S.tela==='lista')desenharItens();else render();
 }
 
@@ -1330,8 +1354,8 @@ function renderPedido(){
   /* O pedido */
   h+='<div class="card"><div class="sec">Pedido</div><dl class="kv">'
     +(o.data?'<dt>Data</dt><dd>'+fmtData(o.data)+'</dd>':'')
-    +(o.dataPrevista?'<dt>Entrega</dt><dd><b>'+fmtData(o.dataPrevista)+'</b>'+(concluido(o.id)?'':' <button class="btn btn-g btn-sm" style="margin-left:6px;" onclick="adiarPedido('+o.id+')">📅 Adiar entrega</button>')+'</dd>':'')
-    +((S.atr[String(o.id)]||{}).adiamentos||[]).map(function(a){return'<dt>Adiada</dt><dd class="sub">de '+fmtData(a.de)+' para '+fmtData(a.para)+' por '+esc(a.por||'-')+' em '+fmtDH(a.em)+': '+esc(a.motivo)+'</dd>';}).join('')
+    +(prev(o)?'<dt>Entrega</dt><dd><b>'+fmtData(prev(o))+'</b>'+(prev(o)!==String(o.dataPrevista||'').slice(0,10)?' <span class="sub">(no Bling: '+fmtData(o.dataPrevista)+')</span>':'')+(concluido(o.id)?'':' <button class="btn btn-g btn-sm" style="margin-left:6px;" onclick="adiarPedido('+o.id+')">📅 Adiar entrega</button>')+'</dd>':'')
+    +((S.atr[String(o.id)]||{}).adiamentos||[]).map(function(a){return'<dt>Adiada</dt><dd class="sub">de '+fmtData(a.de)+' para '+fmtData(a.para)+' por '+esc(a.por||'-')+' em '+fmtDH(a.em)+(a.soApp?' (só no app; pedido atendido)':'')+': '+esc(a.motivo)+'</dd>';}).join('')
     
     +(o.vendedor?'<dt>Vendedor</dt><dd>'+esc(o.vendedor)+'</dd>':'')
     +(tecDe(o.id)?'<dt>Técnico</dt><dd>'+esc(tecDe(o.id))+'</dd>':'')
